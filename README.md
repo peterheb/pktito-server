@@ -2,14 +2,15 @@
 
 OpenAI's speech-to-text API (`POST /v1/audio/transcriptions`) over
 libpktito: NVIDIA's Parakeet TDT
-0.6B v2 (English) and v3 (25 European languages) on the CPU. It is meant for
+0.6B v2 (English) and v3 (25 European languages), on the CPU or a GPU as it
+is told. It is meant for
 a machine with other work to do, an LLM beside it, say. The server takes the
 share of the cores it is given, and requests share that between them. Each
 request's answer is the transcript `pktito-c` gives the same recording:
 its `--json` byte for byte, and its text in OpenAI's formats.
 
 ```
-$ pktito-server -m parakeet-tdt-0.6b-v3.pkf -t 8
+$ pktito-server -m parakeet-tdt-0.6b-v3.pkf --cpu -t 8
 $ curl -s -F file=@talk.wav localhost:8000/v1/audio/transcriptions
 {"text":"And says, how do I get to Dublin? And the answer that comes back is, ..."}
 ```
@@ -42,6 +43,7 @@ README, "Then a model", makes them from NVIDIA's checkpoints.
 | option               |                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------ |
 | `-m FILE.pkf`        | model to serve (repeatable); the first is the default                                                  |
+| `--cpu` or `--gpu`   | where the encoder runs; one of them, always (below)                                                    |
 | `-t N`               | total threads (default: one per core); a multiple of 4 gives every worker 4                            |
 | `-w N`               | workers, the threads dealt among them (default: one per 4 threads); a worker hears one chunk at a time |
 | `-l ADDR`            | address to listen on (127.0.0.1:8000)                                                                  |
@@ -52,6 +54,27 @@ README, "Then a model", makes them from NVIDIA's checkpoints.
 | `--fast`             | up to 7% faster; transcripts may differ slightly                                                       |
 | `--ffmpeg PATH`      | ffmpeg 6.0 or later, for formats other than WAV and AIFF (none: those alone); see "Audio"              |
 | `--no-idle-release`  | hold the workers' buffers from the start and when idle; see "When the server is idle"                  |
+
+The server never chooses where the encoder runs. It is meant for a machine
+with other work on it, and only whoever runs it knows whose the GPU's
+memory is: left to libpktito's own choice on a DGX Spark it took 1.5 GB of
+the GPU beside an LLM (SRV-11). So one of the two is said at every start,
+and without one the server says so and stops:
+
+- `--cpu`: the CPU. Each answer is `pktito-c --cpu`'s transcript of the
+  recording, byte for byte, on every machine.
+- `--gpu`: a GPU through Vulkan (libpktito's `gpu/`), with `-t`'s threads
+  for everything but the encoder. Each answer is `pktito-c --gpu`'s on the
+  same GPU, which may differ from the CPU's by a word (libpktito's README,
+  "Vulkan GPU acceleration"). The server opens each model's encoder on the
+  GPU before it listens, names the GPU in its log, and does not start where
+  there is none or it lacks the memory; a worker whose transcriber the GPU
+  later refuses counts as failed (`/health`). One case still ends on the
+  CPU: an encode that fails in mid-run, after which libpktito hears that
+  transcriber's chunks on the CPU (`pk_asr_gpu` then says so; the server
+  does not yet look).
+  On a DGX Spark, `-t 8`: eight 12-minute recordings at once in 10.1 s, to
+  the CPU's 36.0 s (2026-12-02).
 
 `RUST_LOG=debug` says more. At `info`, each request logs its audio, its
 time and its speed.
@@ -272,7 +295,7 @@ Description=pktito-server: speech to text on the CPU
 After=network.target
 
 [Service]
-ExecStart=/usr/local/bin/pktito-server -m /srv/pktito/parakeet-tdt-0.6b-v2.pkf -t 4 \
+ExecStart=/usr/local/bin/pktito-server -m /srv/pktito/parakeet-tdt-0.6b-v2.pkf --cpu -t 4 \
     --max-requests 4 --max-hours 1 --max-upload-mb 128 -l 127.0.0.1:8000
 DynamicUser=yes
 MemoryMax=3G
@@ -600,7 +623,7 @@ times over with 4 requests at once, after one untimed, and gives the hours
 of audio over the time they took. The server reads them through its ffmpeg:
 
 ```sh
-pktito-server -m parakeet-tdt-0.6b-v2.pkf --ffmpeg /usr/bin/ffmpeg &
+pktito-server -m parakeet-tdt-0.6b-v2.pkf --cpu --ffmpeg /usr/bin/ffmpeg &
 python3 tools/bench.py              # --passes, --at-once, --url, --dir, --save
 ```
 

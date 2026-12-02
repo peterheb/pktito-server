@@ -1,6 +1,6 @@
 use clap::Parser;
 use pktito_server::api::{self, Server};
-use pktito_server::engine::{Config, Engine, IDLE};
+use pktito_server::engine::{Config, Device, Engine, IDLE};
 use pktito_server::ffi::{self, Asr, Model};
 use pktito_server::ffmpeg::Ffmpeg;
 use pktito_server::serve;
@@ -12,9 +12,16 @@ use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
 const HELP: &str = "\
-usage: pktito-server -m FILE.pkf [options]   serve OpenAI's speech-to-text API
+usage: pktito-server -m FILE.pkf --cpu|--gpu [options]
+                                             serve OpenAI's speech-to-text API
 
   -m, --model FILE.pkf    model to serve (repeatable); the first is the default
+      --cpu, --gpu        where the encoder runs; one of them, always:
+                            --cpu  the CPU, pktito-c --cpu's transcript on
+                                   every machine
+                            --gpu  a GPU through Vulkan, pktito-c --gpu's
+                                   transcript on it; the server does not
+                                   start where the GPU does not take the model
   -t, --threads N         threads (default: one per core)
   -w, --workers N         workers, the threads dealt among them (default: one
                           per 4 threads); a worker hears one chunk at a time
@@ -59,10 +66,44 @@ struct Args {
     fast: bool,
     #[arg(long, value_name = "PATH")]
     ffmpeg: Option<PathBuf>,
+    // Where the encoder runs: one of the three, since the server chooses
+    // none (device). --npu is taken so that it can say the server has none.
+    #[arg(long)]
+    cpu: bool,
+    #[arg(long)]
+    gpu: bool,
+    #[arg(long)]
+    npu: bool,
     // Where memory is shared and tight (a DGX Spark beside an LLM): what is
     // held stays held, not taken again when a request comes
     #[arg(long)]
     no_idle_release: bool,
+}
+
+impl Args {
+    /// What the command line said of where the encoder runs: --cpu or
+    /// --gpu, one and only one. The server is for a machine with other
+    /// work on it, where libpktito's own choice (a GPU its probe finds
+    /// faster) would take memory and time that are someone else's: on a
+    /// DGX Spark, 1.5 GB of the GPU beside an LLM (SRV-11).
+    fn said(&self) -> Result<Device, &'static str> {
+        match (self.cpu, self.gpu, self.npu) {
+            (true, false, false) => Ok(Device::Cpu),
+            (false, true, false) => Ok(Device::Gpu),
+            (false, false, true) => {
+                Err("--npu: pktito-server runs no NPU's encoder; --cpu or --gpu")
+            }
+            (false, false, false) => Err(
+                "say where the encoder runs: --cpu (the CPU: pktito-c --cpu's transcript on every \
+                 machine) or --gpu (a GPU through Vulkan, or the server does not start)",
+            ),
+            _ => Err("one of --cpu, --gpu and --npu"),
+        }
+    }
+
+    fn device(&self) -> Device {
+        self.said().unwrap_or(Device::Cpu)
+    }
 }
 
 fn main() -> ExitCode {
@@ -74,6 +115,13 @@ fn main() -> ExitCode {
         .with_ansi(std::io::stderr().is_terminal())
         .init();
     let args = Args::parse();
+    let device = match args.said() {
+        Ok(d) => d,
+        Err(why) => {
+            eprintln!("pktito-server: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
     let mut models = Vec::new();
     for path in &args.model {
         match Model::load(path) {
@@ -130,7 +178,7 @@ fn main() -> ExitCode {
     // libpktito's count of the cores, from a transcriber made to ask it
     let threads = args
         .threads
-        .unwrap_or_else(|| Asr::new(&models[0], 0, false).map_or(1, |a| a.threads()));
+        .unwrap_or_else(|| Asr::new(&models[0], 0, false, Device::Cpu).map_or(1, |a| a.threads()));
     if threads == 0 {
         eprintln!("pktito-server: -t: 1 or more");
         return ExitCode::FAILURE;
@@ -149,12 +197,32 @@ fn main() -> ExitCode {
     if args.workers.is_some() && threads % workers != 0 {
         tracing::warn!("{threads} threads don't divide evenly into {workers} workers");
     }
+    // Told the GPU, each model's encoder is opened on it once here: the
+    // server says what it runs on, and does not start where a model's
+    // does not go there. The workers' own open as they are made
+    // (ffi::Asr::new), and one the GPU refuses then counts as failed.
+    let mut on_gpu = String::new();
+    if device == Device::Gpu {
+        for m in &models {
+            match Asr::on(m, 1, args.fast, Device::Gpu) {
+                Ok((_, gpu)) => on_gpu = gpu,
+                Err(why) => {
+                    eprintln!(
+                        "pktito-server: --gpu: no GPU runs {}'s encoder here: {why}",
+                        m.name
+                    );
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+    }
     let engine = Engine::new(
         models.clone(),
         Config {
             threads,
             workers,
             fast: args.fast,
+            device: args.device(),
             max_requests: args.max_requests.max(1),
             max_seconds: args.max_hours * 3600.0,
             ffmpeg: ffmpeg.clone(),
@@ -176,6 +244,10 @@ fn main() -> ExitCode {
         workers_of(&engine.worker_threads),
         if args.fast { ", fast mode" } else { "" }
     );
+    match device {
+        Device::Cpu => tracing::info!("the encoder on the CPU (--cpu)"),
+        Device::Gpu => tracing::info!("the encoder on the GPU (--gpu): {on_gpu}"),
+    }
     for m in &models {
         tracing::info!("model {}, {}", m.name, m.languages.join(" "));
     }

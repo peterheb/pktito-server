@@ -8,7 +8,7 @@
 mod common;
 
 use pktito_server::engine::{
-    deal, Busy, Config, Engine, Event, Failure, Health, Task, Workers, IDLE,
+    deal, Busy, Config, Device, Engine, Event, Failure, Health, Task, Workers, IDLE,
 };
 use pktito_server::ffi::{self, Model, PkTranscribeOpts};
 use pktito_server::format::{self, Transcript};
@@ -145,6 +145,7 @@ fn what_cannot_be_heard_is_said() {
         threads: 2,
         workers: 1,
         fast: false,
+        device: Device::Cpu,
         max_requests,
         max_seconds,
         ffmpeg: None,
@@ -206,6 +207,7 @@ fn a_slot_is_held_from_before_the_upload() {
             threads: 2,
             workers: 1,
             fast: false,
+            device: Device::Cpu,
             max_requests: 2,
             max_seconds: 90.0,
             ffmpeg: None,
@@ -351,6 +353,7 @@ fn an_idle_servers_transcribers_go_and_come_back() {
             threads: 2,
             workers: 2,
             fast: false,
+            device: Device::Cpu,
             max_requests: 16,
             max_seconds: 3600.0,
             ffmpeg: None,
@@ -389,6 +392,7 @@ fn with_no_idle_release_the_transcribers_stay() {
             threads: 2,
             workers: 2,
             fast: false,
+            device: Device::Cpu,
             max_requests: 16,
             max_seconds: 3600.0,
             ffmpeg: None,

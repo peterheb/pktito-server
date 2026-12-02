@@ -43,6 +43,12 @@ use tokio::sync::mpsc;
 /// "When the server is idle")
 pub const IDLE: Duration = Duration::from_secs(30);
 
+/// Where every transcriber's encoder runs, as the server was told at its
+/// start (--cpu, --gpu): the server chooses none itself. A machine with
+/// other work on it is whom it is for, and only its operator knows whose
+/// the GPU's memory is.
+pub use crate::ffi::Device;
+
 pub struct Config {
     /// Threads for transcription in all, the workers' together
     pub threads: usize,
@@ -51,6 +57,8 @@ pub struct Config {
     pub workers: usize,
     /// libpktito's fast mode (pk_asr_set_fast_mode), in every transcriber
     pub fast: bool,
+    /// The CPU or a GPU, for every transcriber's encoder
+    pub device: Device,
     /// Requests taken at once; more are turned away
     pub max_requests: usize,
     /// The longest recording taken, in seconds
@@ -614,7 +622,12 @@ fn transcriber<'a>(
     model: usize,
 ) -> Option<&'a mut Asr> {
     if asr[model].is_none() {
-        asr[model] = Asr::new(&s.models[model], s.workers[k].threads, s.config.fast);
+        asr[model] = Asr::new(
+            &s.models[model],
+            s.workers[k].threads,
+            s.config.fast,
+            s.config.device,
+        );
         s.workers[k].broken.store(asr[model].is_none(), Relaxed);
         s.workers[k]
             .holds

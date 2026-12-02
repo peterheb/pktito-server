@@ -200,6 +200,8 @@ extern "C" {
     fn pk_asr_free(a: *mut PkAsr);
     fn pk_asr_threads(a: *const PkAsr) -> c_int;
     fn pk_asr_set_fast_mode(a: *mut PkAsr, on: c_int);
+    fn pk_asr_set_gpu(a: *mut PkAsr, mode: c_int) -> c_int;
+    fn pk_asr_gpu_open(a: *mut PkAsr, out: *mut PkGpuInfo) -> c_int;
     fn pk_asr_run(a: *mut PkAsr, x: *const f32, n: usize, toks: *mut *const PkTok) -> c_long;
     fn pk_transcribe_defaults(o: *mut PkTranscribeOpts);
     fn pk_steps_new(a: *mut PkAsr, x: *const PkAudio, o: *const PkTranscribeOpts) -> *mut PkSteps;
@@ -444,6 +446,32 @@ impl Drop for Model {
     }
 }
 
+/// pk_gpu_info, field for field
+#[repr(C)]
+struct PkGpuInfo {
+    status: c_int,
+    api: [c_char; 16],
+    device: [c_char; 128],
+    driver: [c_char; 64],
+    tier: [c_char; 64],
+    reason: [c_char; 160],
+    gpu_gmac: f64,
+    cpu_gmac: f64,
+    exact: c_int,
+    asr: c_int,
+    diar: c_int,
+}
+
+/// Where a transcriber's encoder runs (pk_asr_set_gpu): the CPU, whose
+/// transcript is `pktito-c --cpu`'s on every machine, or a GPU through
+/// Vulkan, whose is `pktito-c --gpu`'s on that GPU. Never libpktito's own
+/// choice between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Device {
+    Cpu,
+    Gpu,
+}
+
 /// A transcriber on its own pool of threads, the calling thread one of them
 pub struct Asr {
     ptr: *mut PkAsr,
@@ -453,13 +481,51 @@ pub struct Asr {
 unsafe impl Send for Asr {}
 
 impl Asr {
-    pub fn new(m: &Model, threads: usize, fast: bool) -> Option<Asr> {
+    /// None where there is no memory for one, or, told the GPU, where the
+    /// GPU does not take the model (on_gpu says why): a transcriber told
+    /// the GPU never hears a chunk on the CPU instead.
+    pub fn new(m: &Model, threads: usize, fast: bool, device: Device) -> Option<Asr> {
+        Asr::on(m, threads, fast, device).ok().map(|(a, _)| a)
+    }
+
+    /// The transcriber, and for a GPU's what it runs on, "NVIDIA GB10
+    /// (Vulkan 1.4.312 (unified), tier1-w8a16 (coop_matrix))"; Err with
+    /// libpktito's reason where the GPU does not take the model: no GPU or
+    /// no Vulkan here, or not the memory for the model's weights. The
+    /// encoder is opened here (pk_asr_gpu_open), not at the first chunk.
+    pub fn on(
+        m: &Model,
+        threads: usize,
+        fast: bool,
+        device: Device,
+    ) -> Result<(Asr, String), String> {
         let ptr = unsafe { pk_asr_new(m.ptr, threads as c_int) };
         if ptr.is_null() {
-            return None;
+            return Err("out of memory".into());
         }
+        let a = Asr { ptr };
         unsafe { pk_asr_set_fast_mode(ptr, fast as c_int) };
-        Some(Asr { ptr })
+        if device == Device::Cpu {
+            unsafe { pk_asr_set_gpu(ptr, 0) };
+            return Ok((a, String::new()));
+        }
+        let mut g: PkGpuInfo = unsafe { std::mem::zeroed() };
+        unsafe { pk_asr_set_gpu(ptr, 2) };
+        let on = unsafe { pk_asr_gpu_open(ptr, &mut g) } != 0;
+        let text = |c: &[c_char]| owned(c.as_ptr());
+        if on {
+            Ok((
+                a,
+                format!(
+                    "{} ({}, {})",
+                    text(&g.device),
+                    text(&g.driver),
+                    text(&g.tier)
+                ),
+            ))
+        } else {
+            Err(text(&g.reason))
+        }
     }
 
     pub fn threads(&self) -> usize {

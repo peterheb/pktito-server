@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use pktito_server::engine::{Config, Engine, IDLE};
+use pktito_server::engine::{Config, Device, Engine, IDLE};
 use pktito_server::ffi::Model;
 use pktito_server::ffmpeg::Ffmpeg;
 use std::path::PathBuf;
@@ -63,7 +63,9 @@ pub fn test_wav_times(n: usize) -> Vec<u8> {
 /// pktito-c's standard output for the arguments, run in the tree
 pub fn cli(args: &[&str]) -> Vec<u8> {
     let tree = libpktito();
+    // the CPU's transcript, which the tests' engines (Device::Cpu) answer with
     let out = Command::new(tree.join("pktito-c"))
+        .arg("--cpu")
         .args(args)
         .current_dir(&tree)
         .output()
@@ -83,6 +85,7 @@ pub fn engine(models: Vec<Arc<Model>>, threads: usize, workers: usize, fast: boo
             threads,
             workers,
             fast,
+            device: Device::Cpu,
             max_requests: 16,
             max_seconds: 4.0 * 3600.0,
             ffmpeg: None,
@@ -147,6 +150,7 @@ pub fn engine_ffmpeg(models: Vec<Arc<Model>>, ff: Arc<Ffmpeg>, max_seconds: f64)
             threads: 2,
             workers: 1,
             fast: false,
+            device: Device::Cpu,
             max_requests: 16,
             max_seconds,
             ffmpeg: Some(ff),

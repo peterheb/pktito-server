@@ -40,7 +40,7 @@ The image holds only the server. The model stays on the host and is mounted read
      --security-opt no-new-privileges --env-file pktito.env \
      -p 127.0.0.1:8000:8000 -v "$PWD/models:/models:ro" \
      -v pktito-scratch:/tmp \
-     pktito-server -m /models/parakeet-tdt-0.6b-v2.pkf -t 8 \
+     pktito-server -m /models/parakeet-tdt-0.6b-v2.pkf --cpu -t 8 \
      --max-requests 4 --max-hours 1 --max-upload-mb 128
    ```
 
@@ -99,7 +99,7 @@ The image has none. The ffmpeg is yours: you choose the build, and you update it
      -p 127.0.0.1:8000:8000 -v "$PWD/models:/models:ro" \
      -v pktito-scratch:/tmp \
      -v "$PWD/ffmpeg:/opt/ffmpeg:ro" \
-     pktito-server -m /models/parakeet-tdt-0.6b-v2.pkf -t 8 \
+     pktito-server -m /models/parakeet-tdt-0.6b-v2.pkf --cpu -t 8 \
      --max-requests 4 --max-hours 1 --max-upload-mb 128 \
      --ffmpeg /opt/ffmpeg/ffmpeg
    docker logs pktito-server 2>&1 | grep 'formats besides'
