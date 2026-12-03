@@ -51,7 +51,7 @@ README, "Then a model", makes them from NVIDIA's checkpoints.
 | `--max-upload-mb MB` | largest upload (256)                                                                                   |
 | `--max-hours H`      | longest recording (4)                                                                                  |
 | `--max-requests N`   | most requests in progress (16); more get 503                                                           |
-| `--fast`             | up to 7% faster; transcripts may differ slightly                                                       |
+| `--fast`             | with `--cpu`, up to 7% faster; transcripts may differ slightly                                         |
 | `--ffmpeg PATH`      | ffmpeg 6.0 or later, for formats other than WAV and AIFF (none: those alone); see "Audio"              |
 | `--no-idle-release`  | hold the workers' buffers from the start and when idle; see "When the server is idle"                  |
 
@@ -75,6 +75,15 @@ and without one the server says so and stops:
   does not yet look).
   On a DGX Spark, `-t 8`: eight 12-minute recordings at once in 10.1 s, to
   the CPU's 36.0 s (2026-12-02).
+  `--fast` is the CPU's arithmetic and is refused beside it. `PKTITO_GPU=0`
+  in the environment keeps libpktito off the GPU, and `--gpu` then does not
+  start.
+
+The server ends 2 where its command line cannot be acted on (no device
+said, two of them, an option it does not know) and 1 where the start
+failed (a model, the GPU, the port). libpktito refuses a model where one of
+the environment variables it reads holds what it does not take
+(`PKTITO_GPU=off`), and names it (its README, "Environment variables").
 
 `RUST_LOG=debug` says more. At `info`, each request logs its audio, its
 time and its speed.

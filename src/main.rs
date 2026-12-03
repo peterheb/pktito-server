@@ -99,6 +99,12 @@ impl Args {
             ),
             _ => Err("one of --cpu, --gpu and --npu"),
         }
+        // --fast is how the CPU's encoder adds up (pk_asr_set_fast_mode),
+        // and changes nothing on a GPU: refused there, as pktito-c refuses it
+        .and_then(|d| match (d, self.fast) {
+            (Device::Gpu, true) => Err("--fast is the CPU's arithmetic: with --cpu, not --gpu"),
+            _ => Ok(d),
+        })
     }
 
     fn device(&self) -> Device {
@@ -115,11 +121,13 @@ fn main() -> ExitCode {
         .with_ansi(std::io::stderr().is_terminal())
         .init();
     let args = Args::parse();
+    // A command line that cannot be acted on ends 2, as clap ends one it
+    // cannot read; a start that failed (a model, a GPU, a port) ends 1
     let device = match args.said() {
         Ok(d) => d,
         Err(why) => {
             eprintln!("pktito-server: {why}");
-            return ExitCode::FAILURE;
+            return ExitCode::from(2);
         }
     };
     let mut models = Vec::new();
@@ -181,7 +189,7 @@ fn main() -> ExitCode {
         .unwrap_or_else(|| Asr::new(&models[0], 0, false, Device::Cpu).map_or(1, |a| a.threads()));
     if threads == 0 {
         eprintln!("pktito-server: -t: 1 or more");
-        return ExitCode::FAILURE;
+        return ExitCode::from(2);
     }
     // A worker for every 4 threads: libpktito's own split of a transcriber's
     // threads into lanes (core/asr.h, PK_LANE_THREADS), the threads 4 doesn't
